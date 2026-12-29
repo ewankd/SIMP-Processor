@@ -1,7 +1,7 @@
 /*
- * SIMP processor: CPU integration baseline.
- * CPU registers, RAM, decoding, arithmetic, branches, calls and memory.
- * Hardware registers, interrupt and device behavior remain to be integrated.
+ * SIMP processor and devices. One iteration executes one instruction.
+ * Static storage initializes the architectural state and all unused memory
+ * to zero. All device events use elapsed cycles, independent of clks wrap.
  */
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
@@ -11,16 +11,41 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MEMORY = 4096, ADDR_MASK = 4095, IMM = 1 };
+enum {
+    MEMORY = 4096, ADDR_MASK = 4095, SECTORS = 128, SECTOR_SIZE = 128,
+    DISK_WORDS = SECTORS * SECTOR_SIZE, LATENCY = 1024, PIXELS = 65536,
+    IO_COUNT = 23, IMM = 1
+};
+
+enum {
+    IRQ0ENABLE, IRQ1ENABLE, IRQ2ENABLE, IRQ0STATUS, IRQ1STATUS, IRQ2STATUS,
+    IRQHANDLER, IRQRETURN, CLKS, LEDS, DISPLAY7SEG, TIMERENABLE,
+    TIMERCURRENT, TIMERMAX, DISKCMD, DISKSECTOR, DISKBUFFER, DISKSTATUS,
+    RESERVED18, RESERVED19, MONITORADDR, MONITORDATA, MONITORCMD
+};
+static const char *const names[IO_COUNT] = {
+    "irq0enable", "irq1enable", "irq2enable", "irq0status", "irq1status",
+    "irq2status", "irqhandler", "irqreturn", "clks", "leds", "display7seg",
+    "timerenable", "timercurrent", "timermax", "diskcmd", "disksector",
+    "diskbuffer", "diskstatus", "reserved", "reserved", "monitoraddr",
+    "monitordata", "monitorcmd"
+};
+static const uint32_t masks[IO_COUNT] = {
+    1, 1, 1, 1, 1, 1, 0xFFF, 0xFFF, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+    1, 0xFFFFFFFFu, 0xFFFFFFFFu, 3, 127, 0xFFF, 1, 0, 0, 0xFFFF, 255, 1
+};
 
 /* Index this array in the same order as the ten output arguments. */
 enum {
     MEMOUT, REGOUT, TRACE, HWTRACE, CYCLES, LEDLOG, SEGLOG, DISKOUT,
     MONITOR, YUV, OUTPUTS
 };
-static FILE *out[OUTPUTS];
-static uint32_t mem[MEMORY], r[16], pc;
-static uint64_t cycles;
+static FILE *out[OUTPUTS], *events;
+static uint32_t mem[MEMORY], disk[DISK_WORDS], r[16], io[IO_COUNT], pc;
+static uint8_t pixels[PIXELS];
+static uint64_t cycles, next_irq, disk_due;
+static uint32_t dma_sector, dma_buffer;
+static int in_handler, event_pending;
 
 static FILE *open_file(const char *name, const char *mode)
 {
@@ -57,25 +82,23 @@ static void load_words(const char *path, uint32_t *words, int limit)
     fclose(f);
 }
 
-/* The full command-line interface is retained. Until integration,
- * accept only empty device inputs rather than ignoring real requests. */
-static void require_empty_device_input(const char *path)
+/* Keep just the next external event, so input length is unbounded. */
+static void read_event(void)
 {
-    FILE *f = open_file(path, "r");
-    int ch;
-    while ((ch = fgetc(f)) != EOF) {
-        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') {
-            fprintf(stderr, "Device input requires peripheral integration: %s\n", path);
-            fclose(f);
-            exit(EXIT_FAILURE);
-        }
+    char line[512];
+    event_pending = 0;
+    while (fgets(line, sizeof line, events)) {
+        char *end;
+        next_irq = strtoull(line, &end, 10);
+        if (end == line)
+            continue;
+        event_pending = 1;
+        break;
     }
-    if (ferror(f)) {
-        perror(path);
-        fclose(f);
+    if (ferror(events)) {
+        perror("External interrupt input");
         exit(EXIT_FAILURE);
     }
-    fclose(f);
 }
 
 /* Extend bit 19 without relying on the host's signed right shift. */
@@ -89,6 +112,116 @@ static uint32_t arithmetic_right(uint32_t x, uint32_t n)
     if (x & 0x80000000u)
         return ~((~x) >> n);
     return x >> n;
+}
+
+/* Capture a command's addresses once. Completion is visible exactly
+ * 1024 clocks after the OUT, even when the clock register wraps. */
+static void start_disk(uint32_t command)
+{
+    if (io[DISKSTATUS] || (command != 1 && command != 2))
+        return;
+    dma_sector = io[DISKSECTOR];
+    dma_buffer = io[DISKBUFFER];
+    io[DISKCMD] = command;
+    io[DISKSTATUS] = 1;
+    disk_due = cycles + LATENCY;
+}
+
+/* Commit a complete sector as one DMA transaction at the deadline. */
+static void finish_disk(void)
+{
+    uint32_t i;
+    for (i = 0; i < SECTOR_SIZE; ++i) {
+        uint32_t m = (dma_buffer + i) & ADDR_MASK;
+        uint32_t d = dma_sector * SECTOR_SIZE + i;
+        if (io[DISKCMD] == 1)
+            mem[m] = disk[d];
+        else
+            disk[d] = mem[m];
+    }
+    io[DISKSTATUS] = 0;
+    io[DISKCMD] = 0;
+    io[IRQ1STATUS] = 1;
+}
+
+/* At the start of the cycle, update devices before testing interrupts.
+ * Check equality before incrementing the timer (period timermax + 1). */
+static void begin_cycle(void)
+{
+    int i;
+    if (io[TIMERENABLE]) {
+        if (io[TIMERCURRENT] == io[TIMERMAX]) {
+            io[TIMERCURRENT] = 0;
+            io[IRQ0STATUS] = 1;
+        } else {
+            ++io[TIMERCURRENT];
+        }
+    }
+    if (io[DISKSTATUS] && cycles == disk_due)
+        finish_disk();
+    if (in_handler)
+        return;
+    for (i = 0; i < 3; ++i) {
+        if (io[IRQ0ENABLE + i] && io[IRQ0STATUS + i]) {
+            io[IRQRETURN] = pc;
+            pc = io[IRQHANDLER];
+            in_handler = 1;
+            break;
+        }
+    }
+}
+
+/* The supplied Fibonacci trace samples irq2 at the end of cycle c.
+ * Its first event (100) dispatches the handler at cycle 101. The line
+ * is a pulse, but the status bit stays set until software clears it. */
+static void end_cycle(void)
+{
+    while (event_pending && cycles == next_irq) {
+        io[IRQ2STATUS] = 1;
+        read_event();
+    }
+    ++cycles;
+    ++io[CLKS];
+}
+
+/* Record CPU bus traffic, including writes which leave a device unchanged. */
+static void log_io(uint32_t index, const char *direction, uint32_t value)
+{
+    if (index >= IO_COUNT) {
+        fprintf(stderr, "Invalid I/O register %u\n", (unsigned)index);
+        exit(EXIT_FAILURE);
+    }
+    fprintf(out[HWTRACE], "%llu %s %s %08X\n",
+            (unsigned long long)cycles, direction, names[index], (unsigned)value);
+}
+
+static uint32_t read_io(uint32_t index)
+{
+    uint32_t value = index < IO_COUNT ? io[index] : 0;
+    log_io(index, "READ", value);
+    return value;
+}
+
+/* Narrow the stored value to the hardware width. Monitor commands are
+ * strobes and hence never leave a nonzero value for the next IN. */
+static void write_io(uint32_t index, uint32_t value)
+{
+    uint32_t old;
+    log_io(index, "WRITE", value);
+    value &= masks[index];
+    old = io[index];
+    if (index == DISKCMD) {
+        start_disk(value);
+    } else if (index == MONITORCMD) {
+        if (value)
+            pixels[io[MONITORADDR]] = (uint8_t)io[MONITORDATA];
+    } else if (index != DISKSTATUS) {
+        io[index] = value;
+        if ((index == LEDS || index == DISPLAY7SEG) && old != value) {
+            FILE *log = out[index == LEDS ? LEDLOG : SEGLOG];
+            fprintf(log, "%llu %08X\n", (unsigned long long)cycles, (unsigned)value);
+        }
+    }
 }
 
 /* Trace the decoded immediate, but all other registers before execution. */
@@ -161,11 +294,16 @@ static int step(void)
         mem[(a + b) & ADDR_MASK] = dest & 0xFFFFFu;
         writeback = 0;
         break;
-    /* TODO: integrate interrupt return and hardware-register I/O. */
-    case 18: case 19: case 20:
-        fprintf(stderr, "Opcode %u at PC %03X requires peripheral integration\n",
-                (unsigned)op, (unsigned)pc);
-        exit(EXIT_FAILURE);
+    case 18:
+        next = io[IRQRETURN];
+        in_handler = 0;
+        writeback = 0;
+        break;
+    case 19: result = read_io(a + b); break;
+    case 20:
+        write_io(a + b, dest);
+        writeback = 0;
+        break;
     case 21: return 1;
     default:
         fprintf(stderr, "Unknown opcode at PC %03X\n", (unsigned)pc);
@@ -187,22 +325,22 @@ static void dump_words(FILE *f, const uint32_t *data, int size)
         fprintf(f, "%05X\n", (unsigned)data[i]);
 }
 
-/* Write CPU state. Device output paths remain empty by default;
- * emit a blank Y plane solely to preserve the monitor file format for
- * CPU-only tests. Actual monitor behavior is pending integration. */
+/* The binary Y plane always includes all 65,536 pixels. */
 static void write_state(void)
 {
-    static const uint8_t blank_row[256] = {0};
-    int i;
+    int i, length = PIXELS;
     dump_words(out[MEMOUT], mem, MEMORY);
+    dump_words(out[DISKOUT], disk, DISK_WORDS);
     for (i = 2; i < 16; ++i)
         fprintf(out[REGOUT], "%08X\n", (unsigned)r[i]);
     fprintf(out[CYCLES], "%llu\n", (unsigned long long)cycles);
-    for (i = 0; i < 256; ++i) {
-        if (fwrite(blank_row, 1, sizeof blank_row, out[YUV]) != sizeof blank_row) {
-            perror("Blank monitor placeholder");
-            exit(EXIT_FAILURE);
-        }
+    while (length && !pixels[length - 1])
+        --length;
+    for (i = 0; i < length; ++i)
+        fprintf(out[MONITOR], "%02X\n", (unsigned)pixels[i]);
+    if (fwrite(pixels, 1, PIXELS, out[YUV]) != PIXELS) {
+        perror("Monitor output");
+        exit(EXIT_FAILURE);
     }
 }
 
@@ -216,15 +354,18 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
     load_words(argv[1], mem, MEMORY);
-    require_empty_device_input(argv[2]);
-    require_empty_device_input(argv[3]);
+    load_words(argv[2], disk, DISK_WORDS);
+    events = open_file(argv[3], "r");
+    read_event();
     for (i = 0; i < OUTPUTS; ++i)
         out[i] = open_file(argv[i + 4], i == YUV ? "wb" : "w");
     do {
+        begin_cycle();
         halted = step();
-        ++cycles;
+        end_cycle();
     } while (!halted);
     write_state();
+    fclose(events);
     for (i = 0; i < OUTPUTS; ++i) {
         int error = ferror(out[i]);
         if (fclose(out[i]) || error) {

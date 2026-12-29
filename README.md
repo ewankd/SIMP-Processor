@@ -6,7 +6,7 @@ Academic year 2026–2027, Semester A
 A C implementation project for the SIMP instruction set architecture: a two-pass assembler, a processor simulator, and four assembly-language test programs.
 
 **Team:** Ewan and Yazan Sultan  
-**Status:** Assembler, CPU-only simulator core, bubble sort and recursive Tribonacci imported from the local implementation and verified with CPU-only tests. Peripheral integration and full-system verification are pending.
+**Status:** All components are in the repository: the assembler, the full simulator (CPU core plus hardware registers, interrupts, timer, LEDs, seven-segment display, monitor, disk and DMA) and all four assembly programs. The full four-program batch still has to be rebuilt and run from this repository.
 
 ## Architecture
 
@@ -39,7 +39,7 @@ The official `isaproject.pdf` specification governs instruction semantics, devic
 - LEDs, seven-segment display and monitor
 - Interface design, integration, verification, and documentation
 
-The current CPU-only milestone implements instruction translation and CPU execution. Hardware registers, interrupts, timer, LEDs, display, monitor, disk and DMA remain pending integration.
+The assembler and CPU core are integrated with the peripheral implementation: hardware registers (`in`/`out`), interrupt controller and `reti`, timer, LEDs, seven-segment display, monitor, and disk controller with DMA.
 
 ## Repository structure
 
@@ -51,7 +51,7 @@ SIMP-Processor/
 ├── tribonacci/          # Recursive Tribonacci test
 ├── triangle/            # Monitor drawing test
 ├── disktest/            # Disk and DMA test
-├── README.txt           # Original university skeleton instructions
+├── README.txt           # Submission build and run instructions
 ├── README.md            # Project overview and development plan
 └── run_tests.bat        # Assemble and execute all four tests
 ```
@@ -65,7 +65,7 @@ SIMP-Processor/
 | `triangle.asm` | Draw a filled white right triangle from vertices stored at `0x100–0x102`, including its boundaries. |
 | `disktest.asm` | Sum corresponding words from disk sectors 0–7 and write the 128 result words into sector 8. |
 
-## Build and run (full system after peripheral integration)
+## Build and run
 
 1. Open `asm/asm.sln` in Visual Studio Community 2022 and build in **Release x64**.
 2. Open `sim/sim.sln` and build in **Release x64**.
@@ -90,16 +90,25 @@ sim.exe memin.txt diskin.txt irq2in.txt memout.txt regout.txt trace.txt hwregtra
 - Run all four mandatory programs and check their generated outputs and cycle traces.
 - Confirm alternative command-line filenames work.
 
-### Current CPU-only verification
+### Verification status
 
-Both C programs compiled using the Visual Studio 2022 MSVC compiler directly, and the following tests ran in Windows CMD. All 11 generated files per program matched the corresponding local archive outputs byte-for-byte.
+**CPU-only milestone (verified in this repository).** Both C programs compiled using the Visual Studio 2022 MSVC compiler directly, and the following tests ran in Windows CMD. All 11 generated files per program matched the corresponding local archive outputs byte-for-byte.
 
 | Program | Cycles | Compared files |
 |---|---:|---:|
 | `sort.asm` | 837 | 11/11 matched |
 | `tribonacci.asm` | 1,665 | 11/11 matched |
 
-The `reti`, `in` and `out` opcodes and nonempty device inputs are explicitly rejected until the peripheral implementation is integrated. Device output placeholders do not validate peripheral behavior. The triangle, disk, Fibonacci reference and full four-program batch are not yet verified for this partial repository. The generated test outputs remain local until full integration.
+**Peripheral integration (not yet re-verified in this repository).** The peripheral simulator, `triangle.asm`, `disktest.asm` and `disktest/diskin.txt` were added from the local implementation. The local archive outputs from that implementation report the following cycle counts:
+
+| Program | Cycles (local archive) |
+|---|---:|
+| `sort.asm` | 837 |
+| `tribonacci.asm` | 1,665 |
+| `triangle.asm` | 21,834 |
+| `disktest.asm` | 15,819 |
+
+The next step is to build both solutions in Release x64, run `run_tests.bat`, and compare the generated outputs with the local archive. The Fibonacci reference example also has to be checked. The generated test outputs remain local until this full-system run passes.
 
 ## Submission requirements
 
