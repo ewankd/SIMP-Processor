@@ -30,11 +30,16 @@ The official `isaproject.pdf` specification governs instruction semantics, devic
 |---|---|
 | Two-pass assembler and label resolution | Hardware registers and I/O |
 | Instruction encoding and decoding | Interrupt controller and timer |
-| CPU state and execution loop | LEDs, seven-segment display and monitor |
 | ALU, memory access, branches and function calls | Disk controller and DMA |
 | `sort.asm`, `tribonacci.asm` | `triangle.asm`, `disktest.asm` |
 
-Shared work: interface design, integration, verification, and documentation. These are planned responsibilities, not a claim that the code has already been completed.
+### Mutual work — Ewan and Yazan Sultan
+
+- CPU state and execution loop
+- LEDs, seven-segment display and monitor
+- Interface design, integration, verification, and documentation
+
+These are planned responsibilities, not a claim that the code has already been completed.
 
 ## Repository structure
 
