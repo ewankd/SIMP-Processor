@@ -6,7 +6,7 @@ Academic year 2026–2027, Semester A
 A C implementation project for the SIMP instruction set architecture: a two-pass assembler, a processor simulator, and four assembly-language test programs.
 
 **Team:** Ewan and Yazan Sultan  
-**Status:** University skeleton uploaded and organized. Implementation, integration, and verification are pending.
+**Status:** Assembler, CPU-only simulator core, bubble sort and recursive Tribonacci imported from the local implementation and verified with CPU-only tests. Peripheral integration and full-system verification are pending.
 
 ## Architecture
 
@@ -39,7 +39,7 @@ The official `isaproject.pdf` specification governs instruction semantics, devic
 - LEDs, seven-segment display and monitor
 - Interface design, integration, verification, and documentation
 
-These are planned responsibilities, not a claim that the code has already been completed.
+The current CPU-only milestone implements instruction translation and CPU execution. Hardware registers, interrupts, timer, LEDs, display, monitor, disk and DMA remain pending integration.
 
 ## Repository structure
 
@@ -65,7 +65,7 @@ SIMP-Processor/
 | `triangle.asm` | Draw a filled white right triangle from vertices stored at `0x100–0x102`, including its boundaries. |
 | `disktest.asm` | Sum corresponding words from disk sectors 0–7 and write the 128 result words into sector 8. |
 
-## Build and run (after implementation)
+## Build and run (full system after peripheral integration)
 
 1. Open `asm/asm.sln` in Visual Studio Community 2022 and build in **Release x64**.
 2. Open `sim/sim.sln` and build in **Release x64**.
@@ -90,7 +90,16 @@ sim.exe memin.txt diskin.txt irq2in.txt memout.txt regout.txt trace.txt hwregtra
 - Run all four mandatory programs and check their generated outputs and cycle traces.
 - Confirm alternative command-line filenames work.
 
-No passing build or test results are claimed for the current skeleton.
+### Current CPU-only verification
+
+Both C programs compiled using the Visual Studio 2022 MSVC compiler directly, and the following tests ran in Windows CMD. All 11 generated files per program matched the corresponding local archive outputs byte-for-byte.
+
+| Program | Cycles | Compared files |
+|---|---:|---:|
+| `sort.asm` | 837 | 11/11 matched |
+| `tribonacci.asm` | 1,665 | 11/11 matched |
+
+The `reti`, `in` and `out` opcodes and nonempty device inputs are explicitly rejected until the peripheral implementation is integrated. Device output placeholders do not validate peripheral behavior. The triangle, disk, Fibonacci reference and full four-program batch are not yet verified for this partial repository. The generated test outputs remain local until full integration.
 
 ## Submission requirements
 
