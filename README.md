@@ -6,7 +6,7 @@ Academic year 2026–2027, Semester A
 A C implementation project for the SIMP instruction set architecture: a two-pass assembler, a processor simulator, and four assembly-language test programs.
 
 **Team:** Ewan and Yazan Sultan  
-**Status:** All components are in the repository: the assembler, the full simulator (CPU core plus hardware registers, interrupts, timer, LEDs, seven-segment display, monitor, disk and DMA) and all four assembly programs. The full four-program batch still has to be rebuilt and run from this repository.
+**Status:** All six implementation files, all four test programs and their generated outputs, and the project report are included. The integrated implementation passed all four mandatory tests in Windows CMD using a direct Visual Studio 2022 MSVC build.
 
 ## Architecture
 
@@ -52,7 +52,8 @@ SIMP-Processor/
 ├── triangle/            # Monitor drawing test
 ├── disktest/            # Disk and DMA test
 ├── README.txt           # Submission build and run instructions
-├── README.md            # Project overview and development plan
+├── README.md            # Project overview and verification status
+├── project1_326177003_324290733.pdf  # External project documentation
 └── run_tests.bat        # Assemble and execute all four tests
 ```
 
@@ -92,23 +93,16 @@ sim.exe memin.txt diskin.txt irq2in.txt memout.txt regout.txt trace.txt hwregtra
 
 ### Verification status
 
-**CPU-only milestone (verified in this repository).** Both C programs compiled using the Visual Studio 2022 MSVC compiler directly, and the following tests ran in Windows CMD. All 11 generated files per program matched the corresponding local archive outputs byte-for-byte.
+Both C programs were compiled directly with the Visual Studio 2022 MSVC compiler. The repository implementation and inputs were compared against the complete local archive (only the disk input line endings differ). The repository's `run_tests.bat` was executed in Windows CMD.
 
-| Program | Cycles | Compared files |
-|---|---:|---:|
-| `sort.asm` | 837 | 11/11 matched |
-| `tribonacci.asm` | 1,665 | 11/11 matched |
+| Program | Cycles | Trace rows | Archive output comparison | Independent result check |
+|---|---:|---:|---:|---|
+| `sort.asm` | 837 | 837 | 11/11 matched | 16 signed words sorted correctly |
+| `tribonacci.asm` | 1,665 | 1,665 | 11/11 matched | T(9) = 44 |
+| `triangle.asm` | 21,834 | 21,834 | 11/11 matched | All 65,536 pixels checked; 3,553 white |
+| `disktest.asm` | 15,819 | 15,819 | 11/11 matched | All 128 sums correct; other sectors unchanged |
 
-**Peripheral integration (not yet re-verified in this repository).** The peripheral simulator, `triangle.asm`, `disktest.asm` and `disktest/diskin.txt` were added from the local implementation. The local archive outputs from that implementation report the following cycle counts:
-
-| Program | Cycles (local archive) |
-|---|---:|
-| `sort.asm` | 837 |
-| `tribonacci.asm` | 1,665 |
-| `triangle.asm` | 21,834 |
-| `disktest.asm` | 15,819 |
-
-The next step is to build both solutions in Release x64, run `run_tests.bat`, and compare the generated outputs with the local archive. The Fibonacci reference example also has to be checked. The generated test outputs remain local until this full-system run passes.
+All 44 generated files (the assembler memory image and ten simulator outputs for each program) matched the local archive byte-for-byte and are included in the repository. The separate Fibonacci reference comparison, full instruction/interrupt edge-case suite, and Visual Studio solution build were not rerun in this verification pass. The direct assembler build reported one non-blocking unreachable-code warning.
 
 ## Submission requirements
 
